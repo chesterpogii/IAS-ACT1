@@ -15,9 +15,9 @@ require('dotenv').config();
 const app = express();
 const port = process.env.PORT || 3000;
 
-// Vulnerability 19: Insecure CORS Configuration
-// Originally: cors({ origin: '*' }) allowed any website to make requests
-// Fix: Restrict to allowed origins only
+// Security Fix 19: CORS Configuration
+// Vulnerability: cors({ origin: '*' }) allowed any website to make requests
+// Solution: Restricted to specific trusted origins only
 app.use(cors({ 
     origin: ['http://localhost:3000', 'http://127.0.0.1:3000'],
     credentials: true // Allow credentials for trusted origins
@@ -25,9 +25,9 @@ app.use(cors({
 
 app.use(cookieParser());
 
-// Vulnerability 14: Insecure Cookie Configuration
-// Originally: httpOnly: false, secure: false allowed JavaScript access and HTTP transmission
-// Fix: Enable HttpOnly and secure settings
+// Security Fix 14: Cookie Configuration
+// Vulnerability: httpOnly: false, secure: false allowed JavaScript access and HTTP transmission
+// Solution: Enabled HttpOnly and secure settings for better protection
 app.use(session({
     secret: process.env.SESSION_SECRET || 'insecure_default_secret',
     resave: false,
@@ -44,9 +44,9 @@ app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 app.use(express.static('public'));
 
-// Vulnerability 10: Unrestricted File Upload
-// Originally: multer({ dest: 'public/uploads/' }) accepted any file type
-// Fix: Add file type validation and size limits
+// Security Fix 10: File Upload Restrictions
+// Vulnerability: multer({ dest: 'public/uploads/' }) accepted any file type
+// Solution: Added file type validation and size limits for security
 const upload = multer({ 
     dest: 'public/uploads/',
     fileFilter: (req, file, cb) => {
@@ -62,9 +62,9 @@ const upload = multer({
     }
 });
 
-// Vulnerability 9: Missing Rate Limiting
-// Originally: No protection against brute force attacks
-// Fix: Add rate limiting to login endpoint
+// Security Fix 9: Rate Limiting Implementation
+// Vulnerability: No protection against brute force attacks
+// Solution: Added rate limiting to login endpoint
 const loginLimiter = rateLimit({
     windowMs: 15 * 60 * 1000, // 15 minutes
     max: 5, // Limit each IP to 5 login requests per window
@@ -77,18 +77,18 @@ const db = mysql.createConnection({
   host: "localhost",
   user: "root",
   password: "",
-  database: "cvu_database",
+  database: "almario_db",
   port: 3306
 });
-// Vulnerability 1: SQL Injection in login authentication
-// Originally, the login query directly concatenated user input into SQL.
-// This allowed attackers to bypass login with payloads like "' OR '1'='1' --"
-// Fix: Use parameterized queries to prevent SQL injection.
+// Security Fix 1: SQL Injection Prevention
+// Vulnerability: Login query directly concatenated user input into SQL
+// Risk: Attackers could bypass login with payloads like "' OR '1'='1' --"
+// Solution: Implemented parameterized queries to prevent SQL injection
 
-// Vulnerability 5: Insecure password storage
-// Passwords were stored in plain text in the database.
-// If compromised, all accounts are exposed immediately.
-// Fix: Use bcrypt to hash passwords before storing, and compare hashes on login.
+// Security Fix 5: Secure Password Storage
+// Vulnerability: Passwords stored in plain text in the database
+// Risk: If compromised, all accounts are exposed immediately
+// Solution: Using bcrypt to hash passwords before storing, and compare hashes on login
 
 app.post('/api/login', async (req, res) => {
   const { username, password } = req.body;
@@ -116,15 +116,15 @@ app.post('/api/login', async (req, res) => {
     }
   });
 });
-// Vulnerability 2: SQL Injection in search endpoint
-// Originally, the search query used string concatenation, allowing attackers
-// to inject SQL (e.g., "' OR 1=1 --") and retrieve all users.
-// Fix: Replaced with parameterized query using LIKE ? to safely handle input.
+// Security Fix 2: SQL Injection in Search
+// Vulnerability: Search query used string concatenation
+// Risk: Attackers could inject SQL (e.g., "' OR 1=1 --") and retrieve all users
+// Solution: Replaced with parameterized query using LIKE ? to safely handle input
 
-// Vulnerability 4: Reflected XSS in search display
-// Originally, the server directly reflected user input into HTML.
-// This allows attackers to execute arbitrary scripts in victim's browser.
-// Fix: Escape special HTML characters before sending response to client.
+// Security Fix 4: Reflected XSS Prevention
+// Vulnerability: Server directly reflected user input into HTML
+// Risk: Attackers could execute arbitrary scripts in victim's browser
+// Solution: Escape special HTML characters before sending response to client
 app.get('/api/search', (req, res) => {
     const searchQuery = req.query.q || "";
 
@@ -143,10 +143,10 @@ app.get('/api/search', (req, res) => {
         res.send(`<h1>Search Results for: ${safeQuery}</h1>`);
     });
 });
-// Vulnerability 3: Stored XSS in messages
-// Original code used innerHTML for msg.content, allowing attackers to inject scripts.
-// Fix: Changed to textContent in frontend, and parameterized queries in backend
-// to safely store user input without executing code.
+// Security Fix 3: Stored XSS Prevention
+// Vulnerability: Original code used innerHTML for msg.content
+// Risk: Attackers could inject scripts that execute when other users view messages
+// Solution: Changed to textContent in frontend, and parameterized queries in backend
 
 app.post('/api/messages', (req, res) => {
     if (!req.session || !req.session.user) {
@@ -163,9 +163,10 @@ app.post('/api/messages', (req, res) => {
         res.json({ success: true, message: 'Message posted!' });
     });
 });
-// Vulnerability 6: Insecure Direct Object Reference (IDOR)
-// Originally: Used req.query.id allowing users to access any profile
-// Fix: Force use of session user ID, ignore URL parameter
+// Security Fix 6: Insecure Direct Object Reference (IDOR)
+// Vulnerability: Used req.query.id allowing users to access any profile
+// Risk: Users could access other users' private profile information
+// Solution: Force use of session user ID, ignore URL parameter
 app.get('/api/profile', (req, res) => {
     // Check if user is authenticated
     if (!req.session || !req.session.user) {
@@ -186,9 +187,10 @@ app.get('/api/profile', (req, res) => {
         res.json(results[0]);
     });
 });
-// Vulnerability 7: Privilege Escalation (Mass Assignment)
-// Originally: Accepted all fields including is_admin, allowing users to grant admin rights
-// Fix: Only allow specific fields that users should be able to update
+// Security Fix 7: Privilege Escalation Prevention
+// Vulnerability: Accepted all fields including is_admin
+// Risk: Users could grant themselves admin privileges
+// Solution: Only allow specific fields that users should be able to update
 app.post('/api/profile/update', (req, res) => {
     if (!req.session.user) return res.status(401).json({ error: 'Unauthorized' });
 
@@ -206,9 +208,10 @@ app.post('/api/profile/update', (req, res) => {
         res.json({ success: true, message: 'Profile updated' });
     });
 });
-// Vulnerability 8: Command Injection
-// Originally: Directly passed user input to exec() allowing command injection
-// Fix: Validate IP format using regex before execution
+// Security Fix 8: Command Injection Prevention
+// Vulnerability: Directly passed user input to exec()
+// Risk: Attackers could execute arbitrary system commands
+// Solution: Validate IP format using regex before execution
 app.post('/api/network-ping', (req, res) => {
     const ip = req.body.ip;
     
@@ -242,9 +245,10 @@ app.post('/api/upload-avatar', upload.single('avatar'), (req, res) => {
 
     res.json({ success: true, message: 'File uploaded!', path: `/uploads/${req.file.originalname}` });
 });
-// Vulnerability 11: Path Traversal (LFI)
-// Originally: Directly used filename allowing directory traversal attacks
-// Fix: Use path.basename to strip directory traversal characters
+// Security Fix 11: Path Traversal Prevention
+// Vulnerability: Directly used filename allowing directory traversal attacks
+// Risk: Attackers could access files outside intended directory
+// Solution: Use path.basename to strip directory traversal characters
 app.get('/api/download', (req, res) => {
     const filename = req.query.file;
     
@@ -259,9 +263,10 @@ app.get('/api/download', (req, res) => {
         }
     });
 });
-// Vulnerability 15: Sensitive Data Exposure
-// Originally: SELECT * FROM users exposed all fields including passwords
-// Fix: Only select safe fields, exclude sensitive information
+// Security Fix 15: Sensitive Data Exposure Prevention
+// Vulnerability: SELECT * FROM users exposed all fields including passwords
+// Risk: Sensitive information could be exposed to unauthorized users
+// Solution: Only select safe fields, exclude sensitive information
 app.get('/api/users', (req, res) => {
     // Only select non-sensitive fields
     const sql = 'SELECT id, username, bio, is_admin FROM users';
@@ -273,9 +278,10 @@ app.get('/api/users', (req, res) => {
         res.json(results);
     });
 });
-// Vulnerability 16: Server-Side Request Forgery (SSRF)
-// Originally: Accepted any URL allowing access to internal resources
-// Fix: Validate URL and block internal/private IP ranges
+// Security Fix 16: Server-Side Request Forgery (SSRF) Prevention
+// Vulnerability: Accepted any URL allowing access to internal resources
+// Risk: Attackers could access internal network resources
+// Solution: Validate URL and block internal/private IP ranges
 app.post('/api/fetch-url', async (req, res) => {
     const targetUrl = req.body.url;
     
@@ -305,9 +311,10 @@ app.post('/api/fetch-url', async (req, res) => {
         res.status(500).json({ error: 'Error fetching URL' });
     }
 });
-// Vulnerability 18: Unvalidated Redirects
-// Originally: Redirected to any URL allowing phishing attacks
-// Fix: Validate redirect URL to ensure it's safe
+// Security Fix 18: Unvalidated Redirect Prevention
+// Vulnerability: Redirected to any URL allowing phishing attacks
+// Risk: Attackers could redirect users to malicious sites
+// Solution: Validate redirect URL to ensure it's safe
 app.get('/api/redirect', (req, res) => {
     const targetUrl = req.query.url;
     

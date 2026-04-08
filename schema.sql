@@ -1,6 +1,6 @@
-CREATE DATABASE IF NOT EXISTS infosec_activity;
+CREATE DATABASE IF NOT EXISTS almario_db;
 
-USE infosec_activity;
+USE almario_db;
 
 CREATE TABLE IF NOT EXISTS users (
     id INT AUTO_INCREMENT PRIMARY KEY,
