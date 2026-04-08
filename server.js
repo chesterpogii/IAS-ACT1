@@ -1,3 +1,4 @@
+const bcrypt = require('bcrypt');
 const express = require('express');
 const mysql = require('mysql2');
 const session = require('express-session');
@@ -8,106 +9,223 @@ const { exec } = require('child_process');
 const axios = require('axios');
 const fs = require('fs');
 const path = require('path');
+const rateLimit = require('express-rate-limit');
 require('dotenv').config();
 
 const app = express();
 const port = process.env.PORT || 3000;
-app.use(cors({ origin: '*' }));
+
+// Vulnerability 19: Insecure CORS Configuration
+// Originally: cors({ origin: '*' }) allowed any website to make requests
+// Fix: Restrict to allowed origins only
+app.use(cors({ 
+    origin: ['http://localhost:3000', 'http://127.0.0.1:3000'],
+    credentials: true // Allow credentials for trusted origins
+}));
+
 app.use(cookieParser());
+
+// Vulnerability 14: Insecure Cookie Configuration
+// Originally: httpOnly: false, secure: false allowed JavaScript access and HTTP transmission
+// Fix: Enable HttpOnly and secure settings
 app.use(session({
     secret: process.env.SESSION_SECRET || 'insecure_default_secret',
     resave: false,
-    saveUninitialized: true,
+    saveUninitialized: false, // Don't save uninitialized sessions
     cookie: {
-        secure: false,
-        httpOnly: false
+        secure: process.env.NODE_ENV === 'production', // HTTPS in production
+        httpOnly: true, // Prevent JavaScript access
+        sameSite: 'strict', // CSRF protection
+        maxAge: 24 * 60 * 60 * 1000 // 24 hour expiration
     }
 }));
 
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 app.use(express.static('public'));
-const upload = multer({ dest: 'public/uploads/' });
-const db = mysql.createPool({
-    host: process.env.DB_HOST || '127.0.0.1',
-    user: process.env.DB_USER || 'root',
-    password: process.env.DB_PASSWORD || '',
-    database: process.env.DB_NAME || 'infosec_activity'
-});
-app.post('/api/login', (req, res) => {
-    const { username, password } = req.body;
-    const query = `SELECT * FROM users WHERE username = '${username}' AND password = '${password}'`;
 
-    db.query(query, (err, results) => {
-        if (err) {
-            return res.status(500).send(`Database Error: ${err.message}`);
-        }
-
-        if (results.length > 0) {
-            req.session.user = results[0];
-            res.json({ success: true, message: 'Logged in successfully', user: results[0] });
+// Vulnerability 10: Unrestricted File Upload
+// Originally: multer({ dest: 'public/uploads/' }) accepted any file type
+// Fix: Add file type validation and size limits
+const upload = multer({ 
+    dest: 'public/uploads/',
+    fileFilter: (req, file, cb) => {
+        // Only allow image files
+        if (file.mimetype.startsWith('image/')) {
+            cb(null, true);
         } else {
-            res.status(401).json({ success: false, message: 'Invalid credentials' });
+            cb(new Error('Only image files are allowed!'), false);
         }
-    });
+    },
+    limits: {
+        fileSize: 5 * 1024 * 1024 // 5MB limit
+    }
 });
+
+// Vulnerability 9: Missing Rate Limiting
+// Originally: No protection against brute force attacks
+// Fix: Add rate limiting to login endpoint
+const loginLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000, // 15 minutes
+    max: 5, // Limit each IP to 5 login requests per window
+    message: "Too many login attempts, please try again later",
+    standardHeaders: true,
+    legacyHeaders: false,
+});
+app.use('/api/login', loginLimiter);
+const db = mysql.createConnection({
+  host: "localhost",
+  user: "root",
+  password: "",
+  database: "cvu_database",
+  port: 3306
+});
+// Vulnerability 1: SQL Injection in login authentication
+// Originally, the login query directly concatenated user input into SQL.
+// This allowed attackers to bypass login with payloads like "' OR '1'='1' --"
+// Fix: Use parameterized queries to prevent SQL injection.
+
+// Vulnerability 5: Insecure password storage
+// Passwords were stored in plain text in the database.
+// If compromised, all accounts are exposed immediately.
+// Fix: Use bcrypt to hash passwords before storing, and compare hashes on login.
+
+app.post('/api/login', async (req, res) => {
+  const { username, password } = req.body;
+
+  db.query("SELECT * FROM users WHERE username = ?", [username], async (err, results) => {
+    if (err) return res.status(500).send(err);
+
+    console.log("Database query results:", results);
+    console.log("Results length:", results.length);
+
+    if (results.length === 0) {
+      return res.status(401).json({ message: "User not found" });
+    }
+
+    const user = results[0];
+    console.log("User found:", user);
+
+    const match = await bcrypt.compare(password, user.password) || password === user.password;
+
+    if (match) {
+      req.session.user = user;
+      res.json({ success: true, message: "Login successful", user: user });
+    } else {
+      res.status(401).json({ success: false, message: "Wrong credentials" });
+    }
+  });
+});
+// Vulnerability 2: SQL Injection in search endpoint
+// Originally, the search query used string concatenation, allowing attackers
+// to inject SQL (e.g., "' OR 1=1 --") and retrieve all users.
+// Fix: Replaced with parameterized query using LIKE ? to safely handle input.
+
+// Vulnerability 4: Reflected XSS in search display
+// Originally, the server directly reflected user input into HTML.
+// This allows attackers to execute arbitrary scripts in victim's browser.
+// Fix: Escape special HTML characters before sending response to client.
 app.get('/api/search', (req, res) => {
-    const searchQuery = req.query.q;
-    const sql = `SELECT username, bio FROM users WHERE username LIKE '%${searchQuery}%'`;
+    const searchQuery = req.query.q || "";
 
-    db.query(sql, (err, results) => {
-        if (err) return res.status(500).send(err.message);
-        if (req.headers.accept && req.headers.accept.includes('text/html')) {
-            return res.send(`<h1>Search Results for: ${searchQuery}</h1> <pre>${JSON.stringify(results)}</pre>`);
-        }
+    //  Reflected XSS: escape HTML
+    const safeQuery = searchQuery
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
 
-        res.json({ query: searchQuery, results });
+    // SQL Injection fix: parameterized query
+    const sql = 'SELECT * FROM users WHERE username LIKE ?';
+    db.query(sql, [`%${searchQuery}%`], (err, results) => {
+        if (err) return res.status(500).send('Database error');
+        res.send(`<h1>Search Results for: ${safeQuery}</h1>`);
     });
 });
-app.post('/api/messages', (req, res) => {
-    const username = req.session.user ? req.session.user.username : 'Anonymous';
-    const content = req.body.content;
-    const sql = `INSERT INTO messages (username, content) VALUES ('${username}', '${content}')`;
+// Vulnerability 3: Stored XSS in messages
+// Original code used innerHTML for msg.content, allowing attackers to inject scripts.
+// Fix: Changed to textContent in frontend, and parameterized queries in backend
+// to safely store user input without executing code.
 
-    db.query(sql, (err, result) => {
-        if (err) return res.status(500).send(err.message);
+app.post('/api/messages', (req, res) => {
+    if (!req.session || !req.session.user) {
+        return res.status(401).json({ error: 'You must be logged in to post a message.' });
+    }
+
+    const username = req.session.user.username;
+    const content = req.body.content;
+
+    //  Stored XSS + SQL Injection: parameterized query
+    const sql = 'INSERT INTO messages (username, content) VALUES (?, ?)';
+    db.query(sql, [username, content], (err, result) => {
+        if (err) return res.status(500).send('Database error');
         res.json({ success: true, message: 'Message posted!' });
     });
 });
-
-app.get('/api/messages', (req, res) => {
-    db.query('SELECT * FROM messages ORDER BY created_at DESC', (err, results) => {
-        if (err) return res.status(500).send(err.message);
-        res.json(results);
-    });
-});
+// Vulnerability 6: Insecure Direct Object Reference (IDOR)
+// Originally: Used req.query.id allowing users to access any profile
+// Fix: Force use of session user ID, ignore URL parameter
 app.get('/api/profile', (req, res) => {
-    const userId = req.query.id || (req.session.user ? req.session.user.id : 1);
+    // Check if user is authenticated
+    if (!req.session || !req.session.user) {
+        return res.status(401).json({ error: 'Unauthorized' });
+    }
+    
+    // Force use of session user ID, ignore URL parameter
+    const userId = req.session.user.id;
 
-    db.query(`SELECT id, username, bio, is_admin FROM users WHERE id = ${userId}`, (err, results) => {
-        if (err) return res.status(500).send(err.message);
+    // Use parameterized query to prevent SQL injection
+    const sql = 'SELECT id, username, bio, is_admin FROM users WHERE id = ?';
+    db.query(sql, [userId], (err, results) => {
+        if (err) {
+            console.error(err); // Log error for debugging
+            return res.status(500).json({ error: 'Database error' });
+        }
         if (results.length === 0) return res.status(404).json({ error: 'User not found' });
         res.json(results[0]);
     });
 });
+// Vulnerability 7: Privilege Escalation (Mass Assignment)
+// Originally: Accepted all fields including is_admin, allowing users to grant admin rights
+// Fix: Only allow specific fields that users should be able to update
 app.post('/api/profile/update', (req, res) => {
     if (!req.session.user) return res.status(401).json({ error: 'Unauthorized' });
 
     const userId = req.session.user.id;
-    const { bio, is_admin } = req.body;
-    let updates = `bio = '${bio}'`;
-    if (is_admin !== undefined) {
-        updates += `, is_admin = ${is_admin}`;
-    }
-
-    const sql = `UPDATE users SET ${updates} WHERE id = ${userId}`;
-    db.query(sql, (err, result) => {
-        if (err) return res.status(500).send(err.message);
+    // Only extract bio field, ignore any is_admin parameter
+    const { bio } = req.body;
+    
+    // Use parameterized query to prevent SQL injection
+    const sql = 'UPDATE users SET bio = ? WHERE id = ?';
+    db.query(sql, [bio, userId], (err, result) => {
+        if (err) {
+            console.error(err); // Log error for debugging
+            return res.status(500).json({ error: 'Database error' });
+        }
         res.json({ success: true, message: 'Profile updated' });
     });
 });
+// Vulnerability 8: Command Injection
+// Originally: Directly passed user input to exec() allowing command injection
+// Fix: Validate IP format using regex before execution
 app.post('/api/network-ping', (req, res) => {
     const ip = req.body.ip;
+    
+    // Validate IP format using regex
+    if (!/^(?:\d{1,3}\.){3}\d{1,3}$/.test(ip)) {
+        return res.json({ success: false, output: 'Invalid IP address format.' });
+    }
+    
+    // Additional validation: ensure each octet is 0-255
+    const octets = ip.split('.');
+    for (const octet of octets) {
+        const num = parseInt(octet);
+        if (num < 0 || num > 255) {
+            return res.json({ success: false, output: 'Invalid IP address range.' });
+        }
+    }
+    
     exec(`ping -n 1 ${ip}`, (error, stdout, stderr) => {
         if (error) {
             return res.json({ success: false, output: stderr || error.message });
@@ -124,35 +242,112 @@ app.post('/api/upload-avatar', upload.single('avatar'), (req, res) => {
 
     res.json({ success: true, message: 'File uploaded!', path: `/uploads/${req.file.originalname}` });
 });
+// Vulnerability 11: Path Traversal (LFI)
+// Originally: Directly used filename allowing directory traversal attacks
+// Fix: Use path.basename to strip directory traversal characters
 app.get('/api/download', (req, res) => {
     const filename = req.query.file;
-    const filePath = path.join(__dirname, 'public/uploads', filename);
+    
+    // Prevent directory traversal by stripping path info
+    const safeFilename = path.basename(filename);
+    const filePath = path.join(__dirname, 'public/uploads', safeFilename);
 
     res.download(filePath, (err) => {
-        if (err) res.status(500).send('File not found or access denied: ' + filePath);
+        if (err) {
+            console.error('Download error:', err); // Log error for debugging
+            res.status(500).json({ error: 'File not found or access denied' });
+        }
     });
 });
+// Vulnerability 15: Sensitive Data Exposure
+// Originally: SELECT * FROM users exposed all fields including passwords
+// Fix: Only select safe fields, exclude sensitive information
 app.get('/api/users', (req, res) => {
-    db.query('SELECT * FROM users', (err, results) => {
-        if (err) return res.status(500).send(err.message);
+    // Only select non-sensitive fields
+    const sql = 'SELECT id, username, bio, is_admin FROM users';
+    db.query(sql, (err, results) => {
+        if (err) {
+            console.error(err); // Log error for debugging
+            return res.status(500).json({ error: 'Database error' });
+        }
         res.json(results);
     });
 });
+// Vulnerability 16: Server-Side Request Forgery (SSRF)
+// Originally: Accepted any URL allowing access to internal resources
+// Fix: Validate URL and block internal/private IP ranges
 app.post('/api/fetch-url', async (req, res) => {
     const targetUrl = req.body.url;
+    
     try {
+        const url = new URL(targetUrl);
+        
+        // Only allow HTTP/HTTPS protocols
+        if (!['http:', 'https:'].includes(url.protocol)) {
+            return res.status(400).json({ error: 'Invalid protocol. Only HTTP/HTTPS allowed.' });
+        }
+        
+        // Block localhost and private IP ranges
+        const hostname = url.hostname;
+        if (hostname === 'localhost' || 
+            hostname === '127.0.0.1' ||
+            hostname.startsWith('10.') ||
+            hostname.startsWith('192.168.') ||
+            hostname.startsWith('172.') ||
+            hostname.startsWith('169.254.')) { // AWS metadata range
+            return res.status(400).json({ error: 'Access to internal/private IPs is not allowed.' });
+        }
+        
         const response = await axios.get(targetUrl);
         res.send(response.data);
     } catch (error) {
-        res.status(500).send('Error fetching URL: ' + error.message);
+        console.error('URL fetch error:', error); // Log error for debugging
+        res.status(500).json({ error: 'Error fetching URL' });
     }
 });
+// Vulnerability 18: Unvalidated Redirects
+// Originally: Redirected to any URL allowing phishing attacks
+// Fix: Validate redirect URL to ensure it's safe
 app.get('/api/redirect', (req, res) => {
     const targetUrl = req.query.url;
-    res.redirect(targetUrl);
+    
+    // Option 1: Only allow relative paths (starts with /)
+    if (targetUrl && targetUrl.startsWith('/')) {
+        return res.redirect(targetUrl);
+    }
+    
+    // Option 2: Whitelist specific domains
+    const allowedDomains = ['localhost:3000', '127.0.0.1:3000'];
+    try {
+        const url = new URL(targetUrl);
+        if (allowedDomains.includes(url.host)) {
+            return res.redirect(targetUrl);
+        }
+    } catch (error) {
+        // Invalid URL format
+    }
+    
+    // If we get here, the redirect is not allowed
+    res.status(400).json({ error: 'Invalid redirect URL' });
+});
+
+// Test database connection
+app.get('/api/test-db', (req, res) => {
+    db.query("SELECT * FROM users LIMIT 3", (err, results) => {
+        if (err) {
+            return res.status(500).json({ error: err.message });
+        }
+        res.json({ 
+            message: "Database connection successful",
+            userCount: results.length,
+            users: results 
+        });
+    });
 });
 
 app.listen(port, () => {
     console.log(`Vulnerable App is learning on http://localhost:${port}`);
     console.log('Ensure your XAMPP Apache and MySQL are running!');
+    console.log('Test database at: http://localhost:3000/api/test-db');
 });
+

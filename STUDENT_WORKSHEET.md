@@ -8,6 +8,8 @@ Your task for each vulnerability:
 
 ---
 
+---
+
 ## 1. SQL Injection (Login Authentication)
 **Where**: `POST /api/login` (in `login.html`)
 The login form does not sanitize the username or password inputs, blindly piecing them into a SQL query using string concatenation.
@@ -31,6 +33,8 @@ db.query(query, [username, password], (err, results) => { ... });
 ```
 
 ---
+
+//
 
 ## 2. SQL Injection (Search Endpoint)
 **Where**: `GET /api/search?q=` 

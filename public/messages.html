@@ -67,22 +67,38 @@
                     return;
                 }
 
-                messages.forEach((msg, index) => {
-                    const avatarUrl = avatars[index % avatars.length];
-                    const div = document.createElement('div');
-                    div.className = 'msg-box';
-                    div.innerHTML = `
-                        <div class="msg-avatar" style="background-image: url('${avatarUrl}')"></div>
-                        <div class="msg-content-area">
-                            <div class="msg-author">
+              messages.forEach((msg, index) => {
+                const avatarUrl = avatars[index % avatars.length];
+
+                 const div = document.createElement('div');
+                     div.className = 'msg-box';
+
+                    
+                        const avatarDiv = document.createElement('div');
+                        avatarDiv.className = 'msg-avatar';
+                        avatarDiv.style.backgroundImage = `url('${avatarUrl}')`;
+
+                        const contentArea = document.createElement('div');
+                        contentArea.className = 'msg-content-area';
+
+                            const authorDiv = document.createElement('div');
+                            authorDiv.className = 'msg-author';
+                            authorDiv.innerHTML = `
                                 <span>${msg.username} <span style="font-weight: normal; color: var(--text-muted); font-size: 14px;">@${msg.username.toLowerCase()}</span></span>
                                 <span class="msg-date">${new Date(msg.created_at).toLocaleString()}</span>
-                            </div>
-                            <div class="msg-content">${msg.content}</div>
-                        </div>
-                    `;
-                    list.appendChild(div);
-                });
+                            `;
+
+                            const contentDiv = document.createElement('div');
+                            contentDiv.className = 'msg-content';
+                            contentDiv.textContent = msg.content; 
+
+                                contentArea.appendChild(authorDiv);
+                                contentArea.appendChild(contentDiv);
+                                div.appendChild(avatarDiv);
+                                div.appendChild(contentArea);
+                                list.appendChild(div);
+                            });
+
             } catch (error) {
                 console.error('Error syncing with campus database:', error);
             }
